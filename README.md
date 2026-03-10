@@ -1,20 +1,21 @@
 # agent-sandbox-sdk
 
-> Safe, controlled execution environments for AI agents with fine-grained permissions and comprehensive audit trails.
+Safely execute AI agent code with fine-grained permission controls, resource limits, and comprehensive audit logging—no containers required.
 
 ## What is this?
 
-agent-sandbox-sdk is a lightweight Python library that lets you give AI agents controlled access to your system without the complexity of containers. Using simple decorators, you can wrap agent functions in isolated environments with granular permission controls, resource limits, and automatic audit logging. Perfect for LangChain tools, CrewAI agents, or any AI system that needs to interact with the real world safely.
+**agent-sandbox-sdk** is a lightweight Python library that lets you give AI agents controlled access to your system without the security risks. Wrap any agent function with a simple decorator to enforce filesystem boundaries, network restrictions, memory limits, and automatic audit logging. Perfect for LangChain tools, CrewAI agents, or custom AI workflows that need to interact with the real world.
 
 ## Features
 
-- **🔒 Fine-grained Permissions** — Control exactly which filesystem paths, network domains, and system resources agents can access
-- **📊 Resource Limits** — Set CPU time, memory, and disk write quotas to prevent runaway execution
-- **📝 Comprehensive Audit Logging** — Track every action with timestamps, parameters, and outcomes for compliance and debugging
-- **🎯 Simple Decorator API** — Wrap any function with `@sandbox()` to instantly add security controls
-- **🔌 Framework Integration** — Pre-built adapters for LangChain, CrewAI, and AutoGPT
-- **📈 Real-time Dashboard** — Monitor active agent sessions, view audit logs, and manage permissions
-- **🚀 Zero Dependencies on Docker** — Pure Python implementation works anywhere
+- **🔒 Fine-grained permissions** – Control exactly which files, directories, and network domains agents can access
+- **📊 Resource limits** – Cap CPU time, memory usage, and disk writes to prevent runaway processes
+- **📝 Comprehensive audit logging** – Every system call is logged with timestamps, parameters, and results
+- **🎯 Simple decorator API** – Add `@sandboxed()` to any function—no refactoring required
+- **🔌 Pre-built integrations** – Drop-in support for LangChain, CrewAI, and AutoGPT
+- **📈 Real-time dashboard** – Monitor active agent sessions and review audit trails
+- **🚫 No containers needed** – Pure Python implementation using OS-level syscall interception
+- **⚡ Webhook support** – Get notified when agents hit permission boundaries or resource limits
 
 ## Quick Start
 
@@ -27,122 +28,95 @@ pip install agent-sandbox-sdk
 ### Basic Usage
 
 ```python
-from agent_sandbox import sandbox, Permissions
+from agent_sandbox import sandboxed, Permissions
 
-# Define what the agent can access
+# Define what your agent can access
 permissions = Permissions(
-    filesystem_read=["/tmp/data"],
-    filesystem_write=["/tmp/output"],
-    network_domains=["api.example.com"],
-    max_execution_time=30,  # seconds
-    max_memory_mb=512
+    filesystem={
+        "read": ["/data/reports"],
+        "write": ["/tmp/agent-output"]
+    },
+    network=["api.example.com"],
+    max_memory_mb=512,
+    max_cpu_seconds=30
 )
 
-@sandbox(permissions=permissions)
-def agent_task(query: str) -> str:
+@sandboxed(permissions=permissions)
+def ai_agent_function(prompt: str):
     # Agent code runs in isolated environment
-    # Attempts to access unauthorized resources raise PermissionError
-    with open("/tmp/data/input.txt") as f:
-        data = f.read()
-    return process(data)
+    # Attempts to access /etc/passwd → PermissionError
+    # Attempts to contact evil.com → NetworkAccessDenied
+    return generate_report(prompt)
 
-# Execute safely
-result = agent_task("analyze data")
+result = ai_agent_function("Analyze Q4 sales data")
 ```
 
 ### LangChain Integration
 
 ```python
-from langchain.agents import Tool
-from agent_sandbox.integrations import LangChainSandboxTool
+from agent_sandbox.integrations.langchain import SandboxedTool
+from langchain.agents import initialize_agent
 
-# Wrap any LangChain tool with sandbox protection
-safe_tool = LangChainSandboxTool(
-    tool=Tool(name="file_reader", func=read_file),
-    permissions=permissions
+tool = SandboxedTool(
+    name="file_reader",
+    func=read_file_content,
+    permissions=Permissions(
+        filesystem={"read": ["/data"]}
+    )
 )
 
-agent = initialize_agent([safe_tool], llm, agent="zero-shot-react")
-agent.run("Read the configuration file")
-```
-
-### Audit Logging
-
-```python
-from agent_sandbox import get_audit_log
-
-# Review what your agents did
-for entry in get_audit_log():
-    print(f"{entry.timestamp}: {entry.action} - {entry.status}")
-    if entry.status == "denied":
-        print(f"  Reason: {entry.denial_reason}")
+agent = initialize_agent([tool], llm, agent="zero-shot-react-description")
+agent.run("What's in the latest report?")
 ```
 
 ### Resource Monitoring
 
 ```python
-from agent_sandbox import sandbox, ResourceMonitor
+from agent_sandbox import sandboxed, get_audit_log
 
-@sandbox(permissions=permissions, monitor=True)
-def expensive_task():
-    # Heavy computation
+@sandboxed(
+    permissions=Permissions(max_memory_mb=256),
+    audit_webhook="https://your-server.com/audit"
+)
+def analyze_data(dataset):
+    # Process data with memory guardrails
     pass
 
-result = expensive_task()
-print(f"CPU time: {result.metrics.cpu_seconds}s")
-print(f"Memory peak: {result.metrics.memory_peak_mb}MB")
+# Review what happened
+log = get_audit_log()
+print(f"Peak memory: {log.peak_memory_mb}MB")
+print(f"Syscalls made: {len(log.events)}")
 ```
+
+## Usage Examples
+
+Check the `examples/` directory for complete demonstrations:
+
+- **`basic_usage.py`** – Filesystem and network restrictions
+- **`langchain_integration.py`** – Building sandboxed LangChain tools
+- **`resource_monitoring.py`** – Memory/CPU limits and audit webhooks
 
 ## Dashboard
 
-Launch the monitoring dashboard to track agent activity in real-time:
+Launch the monitoring dashboard to visualize agent activity:
 
 ```bash
 agent-sandbox dashboard --port 8080
 ```
 
-Navigate to `http://localhost:8080` to view:
+Navigate to `http://localhost:8080` to see:
 - Active agent sessions
+- Permission denial events
 - Resource usage graphs
-- Audit log browser
-- Permission management UI
+- Searchable audit logs
 
 ## Tech Stack
 
-- **Core**: Python 3.9+, asyncio for concurrent execution
-- **Isolation**: OS-level syscall filtering and resource limits (no containers required)
-- **Dashboard**: FastAPI backend, React frontend with real-time WebSocket updates
-- **Storage**: SQLite for audit logs with optional PostgreSQL for production
-- **Integrations**: LangChain, CrewAI, AutoGPT adapters included
-
-## Configuration
-
-Create `sandbox_config.yaml`:
-
-```yaml
-default_permissions:
-  max_execution_time: 60
-  max_memory_mb: 1024
-  network_enabled: false
-
-audit:
-  log_level: INFO
-  retention_days: 30
-  webhook_url: https://your-logging-service.com/webhook
-
-dashboard:
-  enabled: true
-  port: 8080
-  auth_required: true
-```
-
-## Examples
-
-Check the `examples/` directory for complete working examples:
-
-- `basic_usage.py` — Simple sandboxed function execution
-- `langchain_integration.py` — Securing LangChain agents
-- `resource_monitoring.py` — Tracking CPU/memory usage
+- **Python 3.8+** – Core runtime
+- **asyncio** – Non-blocking syscall interception
+- **FastAPI** – Dashboard backend API
+- **React** – Dashboard frontend UI
+- **SQLite** – Audit log persistence
 
 ## License
 
@@ -150,4 +124,4 @@ MIT License - see [LICENSE](LICENSE) for details.
 
 ---
 
-**Built for developers who want to give AI agents real-world capabilities without the real-world risk.**
+**Built for developers who need to give AI agents real-world access without losing sleep over security.**
